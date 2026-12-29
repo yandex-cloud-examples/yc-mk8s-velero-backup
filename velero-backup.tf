@@ -4,12 +4,12 @@
 
 locals {
   folder_id             = ""            # Set your cloud folder ID.
-  k8s_version           = ""            # Set the Kubernetes version 1.22 or higher.
+  k8s_version           = ""            # Set a supported Kubernetes version (e.g., 1.35).
   zone_a_v4_cidr_blocks = "10.1.0.0/16" # Set the CIDR block for subnet in the ru-central1-a availability zone.
   sa_name_k8s           = ""            # Set a service account name for k8s clusters. It must be unique in a cloud.
   sa_name_velero        = ""            # Set a service account name for Velero. It must be unique in a cloud.
   storage_sa_id         = ""            # Service account ID for creating a bucket in Object Storage.
-  bucket_name           = ""            # Set a Object Storage bucket name. It must be unique throughout Object Storage.
+  bucket_name           = ""            # Set an Object Storage bucket name. It must be unique throughout Object Storage.
 }
 
 resource "yandex_vpc_network" "k8s-network" {
@@ -29,6 +29,7 @@ resource "yandex_vpc_security_group" "k8s-main-sg" {
   description = "Group rules ensure the basic performance of the cluster. Apply it to the cluster and node groups."
   name        = "k8s-main-sg"
   network_id  = yandex_vpc_network.k8s-network.id
+
   ingress {
     description    = "The rule allows availability checks from the load balancer's range of addresses. It is required for the operation of a fault-tolerant cluster and load balancer services."
     protocol       = "TCP"
@@ -36,6 +37,7 @@ resource "yandex_vpc_security_group" "k8s-main-sg" {
     from_port      = 0
     to_port        = 65535
   }
+
   ingress {
     description       = "The rule allows the master-node and node-node interaction within the security group."
     protocol          = "ANY"
@@ -43,13 +45,15 @@ resource "yandex_vpc_security_group" "k8s-main-sg" {
     from_port         = 0
     to_port           = 65535
   }
+
   ingress {
     description    = "The rule allows the pod-pod and service-service interaction. Specify the subnets of your cluster and services."
-    protocol       = "ANY"
+    protocol          = "ANY"
     v4_cidr_blocks = [local.zone_a_v4_cidr_blocks]
     from_port      = 0
     to_port        = 65535
   }
+
   ingress {
     description    = "The rule allows receipt of debugging ICMP packets from internal subnets."
     protocol       = "ICMP"
@@ -98,22 +102,22 @@ resource "yandex_iam_service_account" "k8s-sa" {
   name        = local.sa_name_k8s
 }
 
-resource "yandex_resourcemanager_folder_iam_binding" "editor" {
-  # Assign "editor" role to service account.
+resource "yandex_resourcemanager_folder_iam_member" "k8s-clusters-agent" {
   folder_id = local.folder_id
-  role      = "editor"
-  members = [
-    "serviceAccount:${yandex_iam_service_account.k8s-sa.id}"
-  ]
+  role      = "k8s.clusters.agent"
+  member    = "serviceAccount:${yandex_iam_service_account.k8s-sa.id}"
 }
 
-resource "yandex_resourcemanager_folder_iam_binding" "images-puller" {
-  # Assign "container-registry.images.puller" role to service account.
+resource "yandex_resourcemanager_folder_iam_member" "vpc-public-admin" {
+  folder_id = local.folder_id
+  role      = "vpc.publicAdmin"
+  member    = "serviceAccount:${yandex_iam_service_account.k8s-sa.id}"
+}
+
+resource "yandex_resourcemanager_folder_iam_member" "images-puller" {
   folder_id = local.folder_id
   role      = "container-registry.images.puller"
-  members = [
-    "serviceAccount:${yandex_iam_service_account.k8s-sa.id}"
-  ]
+  member    = "serviceAccount:${yandex_iam_service_account.k8s-sa.id}"
 }
 
 resource "yandex_kubernetes_cluster" "k8s-cluster-1" {
@@ -132,13 +136,15 @@ resource "yandex_kubernetes_cluster" "k8s-cluster-1" {
 
     public_ip          = true
     security_group_ids = [yandex_vpc_security_group.k8s-main-sg.id]
-
   }
+
   service_account_id      = yandex_iam_service_account.k8s-sa.id # Cluster service account ID
   node_service_account_id = yandex_iam_service_account.k8s-sa.id # Node group service account ID
+
   depends_on = [
-    yandex_resourcemanager_folder_iam_binding.editor,
-    yandex_resourcemanager_folder_iam_binding.images-puller
+    yandex_resourcemanager_folder_iam_member.k8s-clusters-agent,
+    yandex_resourcemanager_folder_iam_member.vpc-public-admin,
+    yandex_resourcemanager_folder_iam_member.images-puller
   ]
 }
 
@@ -156,7 +162,7 @@ resource "yandex_kubernetes_node_group" "k8s-node-group-1" {
 
   allocation_policy {
     location {
-      zone = "ru-central1-a"
+      zone = yandex_vpc_subnet.subnet-a.zone
     }
   }
 
@@ -196,16 +202,17 @@ resource "yandex_kubernetes_cluster" "k8s-cluster-2" {
       subnet_id = yandex_vpc_subnet.subnet-a.id
     }
 
-    public_ip = true
-
+    public_ip          = true
     security_group_ids = [yandex_vpc_security_group.k8s-main-sg.id]
-
   }
+
   service_account_id      = yandex_iam_service_account.k8s-sa.id # Cluster service account ID
   node_service_account_id = yandex_iam_service_account.k8s-sa.id # Node group service account ID
+
   depends_on = [
-    yandex_resourcemanager_folder_iam_binding.editor,
-    yandex_resourcemanager_folder_iam_binding.images-puller
+    yandex_resourcemanager_folder_iam_member.k8s-clusters-agent,
+    yandex_resourcemanager_folder_iam_member.vpc-public-admin,
+    yandex_resourcemanager_folder_iam_member.images-puller
   ]
 }
 
@@ -223,7 +230,7 @@ resource "yandex_kubernetes_node_group" "k8s-node-group-2" {
 
   allocation_policy {
     location {
-      zone = "ru-central1-a"
+      zone = yandex_vpc_subnet.subnet-a.zone
     }
   }
 
@@ -253,13 +260,10 @@ resource "yandex_iam_service_account" "velero-sa" {
   name        = local.sa_name_velero
 }
 
-resource "yandex_resourcemanager_folder_iam_binding" "compute.admin" {
-  # Assign "compute.admin" role to Velero service account.
+resource "yandex_resourcemanager_folder_iam_member" "compute-admin" {
   folder_id = local.folder_id
   role      = "compute.admin"
-  members = [
-    "serviceAccount:${yandex_iam_service_account.velero-sa.id}"
-  ]
+  member    = "serviceAccount:${yandex_iam_service_account.velero-sa.id}"
 }
 
 resource "yandex_iam_service_account_static_access_key" "sa-static-key-k8s" {
@@ -296,11 +300,11 @@ output "access_key" {
   sensitive = true
 }
 
-#Use 'terraform output -raw access_key' to get the key ID.
+# Use 'terraform output -raw access_key' to get the key ID.
 
 output "secret_key" {
   value     = yandex_iam_service_account_static_access_key.sa-static-key-velero.secret_key
   sensitive = true
 }
 
-#Use 'terraform output -raw secret_key' to get the key value.
+# Use 'terraform output -raw secret_key' to get the key value.
