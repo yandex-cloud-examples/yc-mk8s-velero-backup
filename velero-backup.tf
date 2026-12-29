@@ -4,7 +4,7 @@
 
 locals {
   folder_id             = ""            # Set your cloud folder ID.
-  k8s_version           = ""            # Set a supported Kubernetes version (e.g., 1.35).
+  k8s_version           = ""            # Set a supported Kubernetes version.
   zone_a_v4_cidr_blocks = "10.1.0.0/16" # Set the CIDR block for subnet in the ru-central1-a availability zone.
   sa_name_k8s           = ""            # Set a service account name for k8s clusters. It must be unique in a cloud.
   sa_name_velero        = ""            # Set a service account name for Velero. It must be unique in a cloud.
@@ -48,7 +48,7 @@ resource "yandex_vpc_security_group" "k8s-main-sg" {
 
   ingress {
     description    = "The rule allows the pod-pod and service-service interaction. Specify the subnets of your cluster and services."
-    protocol          = "ANY"
+    protocol       = "ANY"
     v4_cidr_blocks = [local.zone_a_v4_cidr_blocks]
     from_port      = 0
     to_port        = 65535
